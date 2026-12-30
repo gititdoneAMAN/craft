@@ -7,7 +7,9 @@ die() { echo "craft: $1" >&2; exit 91; }
 
 # Volumes are filled once. Without this marker the copy was interrupted.
 [ -f "$TESTER_DIR/.craft-complete" ] || exit 92
-[ ! -d /craft/data ] || [ -f /craft/data/.craft-complete ] || exit 92
+for d in /craft/data /craft/assets/*; do
+    [ ! -d "$d" ] || [ -f "$d/.craft-complete" ] || exit 92
+done
 
 APP="$CODECRAFTERS_REPOSITORY_DIR"
 [ -n "$APP" ] && [ "$APP" != "/" ] || die "bad repository dir"
@@ -42,5 +44,11 @@ if [ -f .codecrafters/run.sh ]; then
     cp .codecrafters/run.sh your_program.sh || die "cannot install run.sh"
 fi
 [ -f your_program.sh ] && chmod +x your_program.sh
+
+if [ "$CRAFT_PREPARE_ONLY" = "1" ]; then
+    echo "__CRAFT_CONTAINER_READY__"
+    while read _craft_wait; do :; done
+    exit 0
+fi
 
 exec "$TESTER_DIR/test.sh"

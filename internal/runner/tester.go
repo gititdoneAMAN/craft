@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -21,9 +22,14 @@ var fillMu sync.Mutex
 
 // ensureVolumes prepares a volume per container path and returns the mount flags.
 func ensureVolumes(ctx context.Context, dirs map[string]string, image string, refill bool) ([]string, error) {
+	dsts := make([]string, 0, len(dirs))
+	for dst := range dirs {
+		dsts = append(dsts, dst)
+	}
+	sort.Strings(dsts)
 	var flags []string
-	for dst, dir := range dirs {
-		volume, err := ensureVolume(ctx, dir, image, refill)
+	for _, dst := range dsts {
+		volume, err := ensureVolume(ctx, dirs[dst], image, refill)
 		if err != nil {
 			return nil, err
 		}

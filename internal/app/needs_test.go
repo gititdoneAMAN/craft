@@ -29,11 +29,17 @@ func TestAssetResumesAndVerifies(t *testing.T) {
 	sum := sha256.Sum256(body)
 	as := asset{srv.URL, hex.EncodeToString(sum[:]), int64(len(body))}
 	path := filepath.Join(t.TempDir(), "gpt2", "model")
-	put(t, filepath.Dir(path)+".partial", string(body[:100]))
+	put(t, partialPath(path), string(body[:100]))
 	for range 2 { // the second call must not download again
 		if err := as.fetch(context.Background(), path, io.Discard); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Two assets sharing one directory use distinct partial files outside that directory.
+	p1 := partialPath(filepath.Join(t.TempDir(), "gpt2-vocab", "vocab.json"))
+	p2 := partialPath(filepath.Join(filepath.Dir(filepath.Dir(p1)), "gpt2-vocab", "merges.txt"))
+	if p1 == p2 {
+		t.Errorf("partial paths collided: %q", p1)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, body) {
 		t.Error("content differs")
@@ -61,8 +67,36 @@ func TestNeeds(t *testing.T) {
 	if s, _ := needs("redis"); s.Network != "" || s.CapAdd != nil {
 		t.Errorf("redis = %+v, want no privileges", s)
 	}
-	if s, _ := needs("inference-engine"); s.DataDir != "" {
-		t.Error("weights fetched for a stage that does not use them")
+	if s, _ := needs("inference-engine"); s.DataDir != "" || s.ExtraMounts != nil {
+		t.Error("assets fetched for a stage that does not use them")
+	} else if s.LocalTester == nil || !s.LocalTester.Handles("gw0") || s.LocalTester.Handles("zf8") {
+		t.Errorf("inference-engine LocalTester not wired properly: %#v", s.LocalTester)
+	}
+	if s, _ := needs("tokenizer"); s.DataDir != "" || s.ExtraMounts != nil {
+		t.Error("tokenizer assets fetched for a stage that does not use them")
+	} else if s.LocalTester == nil || !s.LocalTester.Handles("js8") || s.LocalTester.Handles("kx8") {
+		t.Errorf("tokenizer LocalTester not wired properly: %#v", s.LocalTester)
+	}
+	// Pre-populate cached assets and verify addNeeds mounts them for the right stages without network.
+	vocabDir := filepath.Join(a.Home, "assets", "gpt2-vocab")
+	put(t, filepath.Join(vocabDir, "vocab.json"), strings.Repeat("a", int(gpt2Vocab.size)))
+	put(t, filepath.Join(vocabDir, "merges.txt"), strings.Repeat("b", int(gpt2Merges.size)))
+	clDir := filepath.Join(a.Home, "assets", "cl100k")
+	put(t, filepath.Join(clDir, "cl100k_base.tiktoken"), strings.Repeat("c", int(cl100k.size)))
+
+	tokSpec := runner.RunSpec{Cases: []progress.TestCase{{Slug: "js8"}, {Slug: "dg4"}}}
+	if err := a.addNeeds(context.Background(), "tokenizer", &tokSpec, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if tokSpec.ExtraMounts["/craft/assets/gpt2-vocab"] != vocabDir || tokSpec.ExtraMounts["/craft/assets/cl100k"] != clDir {
+		t.Errorf("tokenizer ExtraMounts = %v", tokSpec.ExtraMounts)
+	}
+	infSpec := runner.RunSpec{Cases: []progress.TestCase{{Slug: "gn7"}}}
+	if err := a.addNeeds(context.Background(), "inference-engine", &infSpec, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if infSpec.DataDir != "" || infSpec.ExtraMounts["/craft/assets/gpt2-vocab"] != vocabDir {
+		t.Errorf("inference-engine gn7 mounts: DataDir=%q ExtraMounts=%v", infSpec.DataDir, infSpec.ExtraMounts)
 	}
 	t.Setenv(openRouterKey, "")
 	if _, err := needs("claude-code"); err == nil || !strings.Contains(err.Error(), openRouterKey) {

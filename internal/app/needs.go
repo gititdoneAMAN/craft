@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"craft/internal/exttest"
+	"craft/internal/progress"
 	"craft/internal/runner"
 )
 
@@ -21,12 +24,32 @@ var Challenges = []string{"redis", "git", "shell", "grep", "sqlite", "http-serve
 
 const openRouterKey = "CODECRAFTERS_SECRET_OPENROUTER_API_KEY"
 
-// GPT-2 weights for the last base stage of inference-engine. The tester would download them on
-// every run and give up after 90 seconds, so craft keeps a copy. Values are from the tester.
+// GPT-2 weights for the "Run GPT-2" and end-to-end "Generate text with GPT-2" stages.
+// The upstream tester would download them on every run and give up after 90 seconds, so craft keeps a copy.
 var gpt2 = asset{
 	url:    "https://storage.googleapis.com/codecrafters-gpt2-weights-production/model.safetensors",
 	sha256: "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
 	size:   548105171,
+}
+
+// GPT-2 vocabulary files used by craft's tokenizer and inference-engine extensions.
+var gpt2Vocab = asset{
+	url:    "https://huggingface.co/openai-community/gpt2/resolve/main/vocab.json",
+	sha256: "196139668be63f3b5d6574427317ae82f612a97c5d1cdaf36ed2256dbf636783",
+	size:   1042301,
+}
+
+var gpt2Merges = asset{
+	url:    "https://huggingface.co/openai-community/gpt2/resolve/main/merges.txt",
+	sha256: "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+	size:   456318,
+}
+
+// OpenAI GPT-4 cl100k_base ranks file used by craft's gpt4-tokenizer extension.
+var cl100k = asset{
+	url:    "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken",
+	sha256: "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7",
+	size:   1681126,
 }
 
 const gpt2Stage = "zr7"
@@ -47,24 +70,98 @@ func (a *App) addNeeds(ctx context.Context, challenge string, s *runner.RunSpec,
 		s.Network = "bridge"
 		s.PassEnv = []string{openRouterKey}
 	case "inference-engine":
-		for _, c := range s.Cases {
-			if c.Slug != gpt2Stage {
-				continue
-			}
+		assets := exttest.Assets{}
+		if hasAnyCase(s.Cases, gpt2Stage, "ut0") {
 			dir := filepath.Join(a.Home, "assets", "gpt2")
-			if err := gpt2.fetch(ctx, filepath.Join(dir, "model.safetensors"), out); err != nil {
+			weightsPath := filepath.Join(dir, "model.safetensors")
+			if err := gpt2.fetch(ctx, weightsPath, out); err != nil {
 				return fmt.Errorf("downloading the GPT-2 weights: %w", err)
 			}
 			s.DataDir = dir
-			s.Env = []string{"CODECRAFTERS_GPT2_WEIGHTS_PATH=/craft/data/model.safetensors"}
+			s.Env = append(s.Env, "CODECRAFTERS_GPT2_WEIGHTS_PATH=/craft/data/model.safetensors")
+			assets.GPT2WeightsHost = weightsPath
+			assets.GPT2WeightsContainer = "/craft/data"
 		}
+		if hasAnyCase(s.Cases, "gn7", "rv6", "ut0") {
+			vocabDir, err := a.ensureGPT2Vocab(ctx, out)
+			if err != nil {
+				return err
+			}
+			addMount(s, "/craft/assets/gpt2-vocab", vocabDir)
+			assets.GPT2VocabHost = vocabDir
+			assets.GPT2VocabContainer = "/craft/assets/gpt2-vocab"
+		}
+		s.LocalTester = exttest.ForChallenge(challenge, assets)
+	case "tokenizer":
+		assets := exttest.Assets{}
+		if hasAnyCase(s.Cases, "js8", "aj3", "pq3", "uu0", "so2", "pw5") {
+			vocabDir, err := a.ensureGPT2Vocab(ctx, out)
+			if err != nil {
+				return err
+			}
+			addMount(s, "/craft/assets/gpt2-vocab", vocabDir)
+			assets.GPT2VocabHost = vocabDir
+			assets.GPT2VocabContainer = "/craft/assets/gpt2-vocab"
+		}
+		if hasAnyCase(s.Cases, "dg4") {
+			dir := filepath.Join(a.Home, "assets", "cl100k")
+			ranksPath := filepath.Join(dir, "cl100k_base.tiktoken")
+			if err := cl100k.fetch(ctx, ranksPath, out); err != nil {
+				return fmt.Errorf("downloading cl100k_base.tiktoken: %w", err)
+			}
+			addMount(s, "/craft/assets/cl100k", dir)
+			assets.CL100KHost = ranksPath
+			assets.CL100KContainer = "/craft/assets/cl100k"
+		}
+		s.LocalTester = exttest.ForChallenge(challenge, assets)
 	}
 	return nil
+}
+
+func (a *App) ensureGPT2Vocab(ctx context.Context, out io.Writer) (string, error) {
+	dir := filepath.Join(a.Home, "assets", "gpt2-vocab")
+	if err := gpt2Vocab.fetch(ctx, filepath.Join(dir, "vocab.json"), out); err != nil {
+		return "", fmt.Errorf("downloading GPT-2 vocab.json: %w", err)
+	}
+	if err := gpt2Merges.fetch(ctx, filepath.Join(dir, "merges.txt"), out); err != nil {
+		return "", fmt.Errorf("downloading GPT-2 merges.txt: %w", err)
+	}
+	return dir, nil
+}
+
+func hasAnyCase(cases []progress.TestCase, slugs ...string) bool {
+	for _, c := range cases {
+		if slices.Contains(slugs, c.Slug) {
+			return true
+		}
+	}
+	return false
+}
+
+func addMount(s *runner.RunSpec, dst, hostDir string) {
+	if s.ExtraMounts == nil {
+		s.ExtraMounts = make(map[string]string)
+	}
+	s.ExtraMounts[dst] = hostDir
 }
 
 type asset struct {
 	url, sha256 string
 	size        int64
+}
+
+// partialPath places the in-progress download outside path's folder so partial
+// files are never copied into a Docker volume, while staying unique per file.
+func partialPath(path string) string {
+	dir := filepath.Dir(path)
+	return filepath.Join(filepath.Dir(dir), "."+filepath.Base(dir)+"-"+filepath.Base(path)+".partial")
+}
+
+func formatAssetSize(n int64) string {
+	if n >= 1<<20 {
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%d KB", max(1, n>>10))
 }
 
 // fetch downloads the asset unless it is already there. An interrupted download resumes.
@@ -76,7 +173,7 @@ func (as asset) fetch(ctx context.Context, path string, out io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	partial := filepath.Dir(path) + ".partial"
+	partial := partialPath(path)
 	f, err := os.OpenFile(partial, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
@@ -87,7 +184,7 @@ func (as asset) fetch(ctx context.Context, path string, out io.Writer) error {
 		return err
 	}
 	if have < as.size {
-		fmt.Fprintf(out, "Downloading a %d MB file this challenge needs. This happens once.\n", as.size>>20)
+		fmt.Fprintf(out, "Downloading %s (%s) for this challenge. This happens once.\n", filepath.Base(path), formatAssetSize(as.size))
 		ctx, cancel := context.WithTimeout(ctx, time.Hour)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, as.url, nil)

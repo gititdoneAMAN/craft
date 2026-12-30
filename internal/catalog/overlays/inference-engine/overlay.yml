@@ -1,0 +1,96 @@
+extensions:
+  - slug: "streaming-and-stopping"
+    name: "Streaming & Stop Tokens"
+    description_markdown: |-
+      In this challenge extension, you'll add early stopping on an end-of-sequence token and real-time token streaming to `generate`.
+
+      Along the way you'll learn how LLMs terminate responses before hitting the token budget and how inference engines stream each token as soon as it is sampled.
+
+  - slug: "text-generation"
+    name: "Text-to-Text Generation"
+    description_markdown: |-
+      In this challenge extension, you'll connect GPT-2's BPE tokenizer to your inference engine so it accepts a text prompt and outputs generated text.
+
+      Along the way you'll implement GPT-2 tokenization, detokenization, and an end-to-end `complete` command that runs GPT-2 on plain English prompts.
+
+  - slug: "batched-inference"
+    name: "Batched Inference"
+    description_markdown: |-
+      In this challenge extension, you'll extend your engine to process several prompts of different lengths in a single pass.
+
+      Along the way you'll implement masked causal attention for padded sequences, left-padding alignment, and per-sequence position IDs.
+
+  - slug: "quantization"
+    name: "8-bit Quantized Weights"
+    description_markdown: |-
+      In this challenge extension, you'll add support for signed 8-bit (`I8`) quantized model weights with per-tensor and per-column floating-point scales.
+
+      Along the way you'll learn how symmetric INT8 weight quantization shrinks transformer models by 4x and how mixed-precision linear layers dequantize weights during inference.
+
+stages:
+  # Extension: Streaming & Stop Tokens
+  - slug: "gw0"
+    primary_extension_slug: "streaming-and-stopping"
+    name: "Stop on an end-of-sequence token"
+    difficulty: easy
+    marketing_md: |-
+      In this stage, you'll update `generate` to stop early when it produces the `stop_token_id` specified in `tokens.json`.
+
+  - slug: "vq5"
+    primary_extension_slug: "streaming-and-stopping"
+    name: "Stream tokens as they are generated"
+    difficulty: medium
+    marketing_md: |-
+      In this stage, you'll add `--stream` to `generate` to emit and flush one JSON object per line as soon as each token is chosen.
+
+  # Extension: Text-to-Text Generation
+  - slug: "gn7"
+    primary_extension_slug: "text-generation"
+    name: "Tokenize a text prompt"
+    difficulty: medium
+    marketing_md: |-
+      In this stage, you'll implement the `tokenize` command to convert a text prompt into GPT-2 token IDs using `vocab.json` and `merges.txt`.
+
+  - slug: "rv6"
+    primary_extension_slug: "text-generation"
+    name: "Detokenize generated IDs"
+    difficulty: easy
+    marketing_md: |-
+      In this stage, you'll implement the `detokenize` command to turn GPT-2 token IDs back into UTF-8 text.
+
+  - slug: "ut0"
+    primary_extension_slug: "text-generation"
+    name: "Generate text with GPT-2"
+    difficulty: medium
+    marketing_md: |-
+      In this stage, you'll implement the `complete` command to tokenize a prompt, run GPT-2, and return both token IDs and decoded text.
+
+  # Extension: Batched Inference
+  - slug: "ko9"
+    primary_extension_slug: "batched-inference"
+    name: "Masked attention with padding"
+    difficulty: medium
+    marketing_md: |-
+      In this stage, you'll implement the `batch-attn` command to run causal multi-head attention over padded batches with an attention mask.
+
+  - slug: "du4"
+    primary_extension_slug: "batched-inference"
+    name: "Batched generation"
+    difficulty: hard
+    marketing_md: |-
+      In this stage, you'll implement the `batch-generate` command to generate continuations for multiple variable-length prompts in one pass.
+
+  # Extension: 8-bit Quantized Weights
+  - slug: "ok5"
+    primary_extension_slug: "quantization"
+    name: "Dequantize 8-bit tensors"
+    difficulty: easy
+    marketing_md: |-
+      In this stage, you'll implement the `dequantize` command to read signed `I8` tensors and apply their `F32` scale tensors.
+
+  - slug: "ag0"
+    primary_extension_slug: "quantization"
+    name: "Run quantized inference"
+    difficulty: medium
+    marketing_md: |-
+      In this stage, you'll update `generate` to run mixed-precision models whose projection weights are stored as `I8` with per-column scales.

@@ -78,6 +78,10 @@ type RunSpec struct {
 	CapAdd  []string // extra Linux capabilities inside the container
 	// DataDir, if set, is mounted read-only at /craft/data.
 	DataDir string
+	// ExtraMounts maps container mount points (e.g. "/craft/assets/gpt2-vocab") to host directories.
+	ExtraMounts map[string]string
+	// LocalTester, if set, handles craft-provided extension stages inside the same container.
+	LocalTester LocalTester
 }
 
 type Docker struct{}
@@ -160,6 +164,9 @@ func (d Docker) Run(ctx context.Context, s RunSpec, out io.Writer) (Result, erro
 	if s.DataDir != "" {
 		volumes["/craft/data"] = s.DataDir
 	}
+	for dst, dir := range s.ExtraMounts {
+		volumes[dst] = dir
+	}
 	mounts, err := ensureVolumes(ctx, volumes, s.Image, false)
 	if err != nil {
 		return Result{}, err
@@ -178,9 +185,12 @@ func (d Docker) Run(ctx context.Context, s RunSpec, out io.Writer) (Result, erro
 }
 
 // runOnce leaves Outcome empty when the exit code has no meaning for the user's code.
-func (Docker) runOnce(ctx context.Context, s RunSpec, mounts []string, out io.Writer) (Result, error) {
+func (d Docker) runOnce(ctx context.Context, s RunSpec, mounts []string, out io.Writer) (Result, error) {
 	if len(s.Cases) == 0 {
 		return Result{}, errors.New("no test cases to run")
+	}
+	if hasLocalCases(s) {
+		return d.runHybrid(ctx, s, mounts, out)
 	}
 	cases, err := json.Marshal(s.Cases)
 	if err != nil {

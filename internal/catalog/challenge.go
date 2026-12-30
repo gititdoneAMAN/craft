@@ -13,6 +13,8 @@ import (
 
 	"github.com/cbroglie/mustache"
 	"gopkg.in/yaml.v3"
+
+	"craft/internal/catalog/overlays"
 )
 
 const definitionFile = "course-definition.yml"
@@ -27,6 +29,7 @@ type Stage struct {
 	Slug, Name, Difficulty string
 	ExtensionSlug          string // empty for base stages
 	Number                 int    // 1-based within its group (base or its extension)
+	Local                  bool   // true for craft-provided overlay stages
 }
 
 // Extension is an optional group of stages.
@@ -124,6 +127,39 @@ func Load(dir string) (Challenge, error) {
 			ExtensionSlug: s.Extension, Number: len(byGroup[s.Extension]) + 1,
 		})
 	}
+	ov, hasOverlay, err := overlays.ForChallenge(def.Slug)
+	if err != nil {
+		return invalid("%v", err)
+	}
+	if hasOverlay {
+		for _, e := range ov.Extensions {
+			if !slugPattern.MatchString(e.Slug) {
+				return invalid("bad overlay extension slug %q", e.Slug)
+			}
+			if slices.Contains(groups, e.Slug) {
+				continue
+			}
+			groups = append(groups, e.Slug)
+			c.Extensions = append(c.Extensions, Extension{Slug: e.Slug, Name: e.Name, Description: e.Description})
+		}
+		for _, s := range ov.Stages {
+			if !slugPattern.MatchString(s.Slug) {
+				return invalid("bad overlay stage slug %q", s.Slug)
+			}
+			if seen[s.Slug] {
+				continue
+			}
+			seen[s.Slug] = true
+			if !slices.Contains(groups, s.Extension) {
+				return invalid("overlay stage %q belongs to unknown extension %q", s.Slug, s.Extension)
+			}
+			byGroup[s.Extension] = append(byGroup[s.Extension], Stage{
+				Slug: s.Slug, Name: s.Name, Difficulty: s.Difficulty,
+				ExtensionSlug: s.Extension, Number: len(byGroup[s.Extension]) + 1,
+				Local: true,
+			})
+		}
+	}
 	for _, g := range groups {
 		c.Stages = append(c.Stages, byGroup[g]...)
 	}
@@ -217,6 +253,12 @@ func (c Challenge) instructionsSource(stageSlug string) (string, error) {
 		return string(data), err
 	}
 
+	if text, ok, err := overlays.StageDescription(c.Slug, stageSlug); err != nil {
+		return "", err
+	} else if ok {
+		return text, nil
+	}
+
 	def, err := readDefinition(c.Dir)
 	if err != nil {
 		return "", err
@@ -224,6 +266,13 @@ func (c Challenge) instructionsSource(stageSlug string) (string, error) {
 	for _, s := range def.Stages {
 		if s.Slug == stageSlug && s.Marketing != "" {
 			return s.Marketing, nil
+		}
+	}
+	if ov, ok, err := overlays.ForChallenge(c.Slug); err == nil && ok {
+		for _, s := range ov.Stages {
+			if s.Slug == stageSlug && s.Marketing != "" {
+				return s.Marketing, nil
+			}
 		}
 	}
 	return "", errors.New("no description file and no marketing text")
